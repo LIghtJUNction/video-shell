@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-shell"
+version = "0.1.0"
+description = "Edit named video clips in RAM with a line-oriented shell and RGB pipes."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "LIghtJUNction"}]
+dependencies = []
+
+[project.scripts]
+video-shell = "video_shell.cli:main"
+
+[tool.setuptools]
+packages = ["video_shell"]

@@ -1,0 +1,58 @@
+{
+  "original": {
+    "size": [
+      1080,
+      1920
+    ],
+    "fps": 30,
+    "clips": {
+      "a": 60
+    },
+    "undo": 1,
+    "redo": 0,
+    "limit_bytes": 268435456,
+    "resident_bytes": 22648325,
+    "peak_bytes": 22648325,
+    "resident_blocks": 60,
+    "backed_blocks": 0,
+    "spill_writes": 0
+  },
+  "edited": {
+    "size": [
+      1080,
+      1920
+    ],
+    "fps": 30,
+    "clips": {
+      "a": 60
+    },
+    "undo": 2,
+    "redo": 0,
+    "limit_bytes": 268435456,
+    "resident_bytes": 41142563,
+    "peak_bytes": 41142563,
+    "resident_blocks": 120,
+    "backed_blocks": 0,
+    "spill_writes": 0
+  },
+  "source_sha256": "120a53007412378f784de53e2820f587ba400d981da51cd383f1d57b5ec30473",
+  "filtered_sha256": "62eafbe611cb91df56b030027714827532cf6a3c2923c8fc668e9e34a87d0db9",
+  "low": {
+    "size": [
+      1080,
+      1920
+    ],
+    "fps": 30,
+    "clips": {
+      "a": 60
+    },
+    "undo": 1,
+    "redo": 0,
+    "limit_bytes": 8388608,
+    "resident_bytes": 8320272,
+    "peak_bytes": 8332421,
+    "resident_blocks": 22,
+    "backed_blocks": 38,
+    "spill_writes": 38
+  }
+}

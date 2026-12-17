@@ -4,6 +4,12 @@ A memory-first video editor for agents. Read a range, transform RGB frames with 
 
 给智能体用的剪辑命令行。一个进程保存一组有名字的片段。它只在读入和导出时调用 FFmpeg 做音视频编解码，剪切、拼接和撤销共享缓存中的画面与声音。外部程序可以直接收发像素，无需中间视频文件。
 
+## 这条介绍片由 video-shell 剪出
+
+[实际剪辑脚本](examples/intro/edit.vsh) · [从零渲染 77 秒短片](examples/intro/) · [缓存实测](examples/intro/measurements/proof.json)
+
+从片头取第 30–89 帧，把星星交给 Python 换成跳动的心。撤销后取一张原图，恢复再取一张，最后让这两秒钟在片中出现两次。脚本完成片段读取、特效调用、剪切、拼接、混音轨装配和 MP4 导出。独立的绘图、配乐代码也在示例目录。
+
 ## 五秒钟的例子
 
 需要 Linux 或 macOS、Python 3.10+、带 libx264 和 AAC 的 FFmpeg 与 ffprobe。核心只依赖 Python 标准库。以下命令从仓库根目录运行，输出文件须不存在。

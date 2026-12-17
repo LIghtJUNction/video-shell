@@ -169,7 +169,14 @@ class Session:
                 if op == "frame":
                     media.snapshot(self.cache, clip[i][0], self.size, self.fps, filename)
                 else:
-                    key = self._read(filename, 0, 1)[0][0]
+                    path, types = media.probe(filename)
+                    if "video" not in types:
+                        raise ValueError("no image stream")
+                    frames = media.pictures(path, self.size, self.fps, 0, 1,
+                                            self.cache, still=True)
+                    if not frames:
+                        raise ValueError("no image decoded")
+                    key = frames[0]
                     self._commit(name, clip[:i] + ((key, clip[i][1]),) + clip[i + 1:])
             elif op == "write":
                 media.encode(self.cache, clip, self.size, self.fps, args[0], self.crf)

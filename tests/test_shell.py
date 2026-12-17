@@ -113,6 +113,19 @@ class Integration(unittest.TestCase):
         self.assertEqual(s.rgb("x", 2), bytes(255 - b for b in old))
         self.assertEqual(s.rgb("x", 0), old)
 
+    def test_replace_at_low_fps_preserves_audio(self):
+        with Session((96, 64), fps=5) as s:
+            s.run(["read", "a", self.src, 0, 5])
+            image = self.root / "low-fps.png"
+            s.run(["frame", "a", 3, image])
+            old, audio = s.clips["a"][0]
+            self.assertIsNotNone(audio)
+            s.run(["replace", "a", 0, image])
+            self.assertEqual(s.rgb("a", 0), s.rgb("a", 3))
+            self.assertEqual(s.clips["a"][0][1], audio)
+            s.run("undo")
+            self.assertEqual(s.clips["a"][0], (old, audio))
+
     def test_reject_failed_filters_atomically(self):
         s = self.session(timeout=0.6)
         old = s.stats()

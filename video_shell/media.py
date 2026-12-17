@@ -51,9 +51,12 @@ def input_args(path, start, fps):
     return FF + ["-ss", f"{start / fps:.12f}", "-i", path]
 
 
-def pictures(path, size, fps, start, count, cache):
+def pictures(path, size, fps, start, count, cache, *, still=False):
     w, h = size
-    video_filter = (f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+    # A single PNG often carries a nominal 1/25 s duration. At 12 fps or
+    # below, a frame-rate conversion could discard the entire image.
+    rate = "" if still else f"fps={fps},"
+    video_filter = (f"{rate}scale={w}:{h}:force_original_aspect_ratio=decrease,"
                     f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
     args = input_args(path, start, fps) + ["-map", "0:v:0", "-vf", video_filter]
     if count is not None:

@@ -15,7 +15,7 @@ A memory-first video editor for agents. Read a range, transform RGB frames with 
 Rust 版需要 Linux 或 macOS，及自带 libx264 和 AAC 编码器的 FFmpeg 和 ffprobe。编译需要 Rust 1.91 或更新版本。运行 Rust 核心不需要 Python；这里的示例滤镜用 Python 3 编写。
 
 ```sh
-cargo install video-shell --locked
+cargo install --git https://github.com/LIghtJUNction/video-shell --tag v0.2.0 --locked
 # 或在源码目录构建并安装
 cargo install --path . --locked
 ```
@@ -67,6 +67,8 @@ VSH
 `pipe` 直接启动指定的可执行程序，参数按 shlex 拆分，无 shell 展开。只运行可信的本地脚本，程序继承当前用户权限。环境变量有 `VSH_WIDTH`、`VSH_HEIGHT`、`VSH_FPS`、`VSH_FRAMES`、`VSH_FORMAT=rgb24`。stdin 和 stdout 都是紧密排列、从上到下的 RGB，每帧宽 × 高 × 3 字节。须输出相同帧数，日志写 stderr。超时（默认 120 秒）、非零退出、帧数不符或残帧都放弃本次编辑。详见 [流式取反](examples/invert.py)。
 
 ### MCP（本地 stdio）
+
+MCP stdio 支持 `2025-11-25` 和 `2025-06-18` 握手协议。需要新版协议的客户端须开启旧版兼容。
 
 在 MCP 客户端的配置中加入下列服务器（把示例目录换成已有的专用项目目录）：
 

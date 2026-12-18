@@ -249,3 +249,183 @@ fn low_fps_still_replace_and_audio_padding() {
         "wrong padded audio length {seconds}"
     );
 }
+
+const LIVE_WAIT: Duration = Duration::from_secs(10);
+
+struct LiveCli {
+    child: std::process::Child,
+    input: Option<std::process::ChildStdin>,
+    rows: std::sync::mpsc::Receiver<std::io::Result<String>>,
+}
+
+impl LiveCli {
+    fn start(flags: &[&str]) -> Self {
+        use std::io::BufRead;
+        let mut child = Command::new(BIN)
+            .args(flags)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start video-shell");
+        let input = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rows) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                let read = reader.read_line(&mut line);
+                if matches!(read, Ok(0)) {
+                    break;
+                }
+                let failed = read.is_err();
+                if tx.send(read.map(|_| line)).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            input: Some(input),
+            rows,
+        }
+    }
+
+    fn send(&mut self, cmd: &str) {
+        let input = self.input.as_mut().unwrap();
+        writeln!(input, "{cmd}").unwrap();
+        input.flush().unwrap();
+    }
+
+    fn row(&self, cmd: &str) -> Value {
+        let raw = self
+            .rows
+            .recv_timeout(LIVE_WAIT)
+            .unwrap_or_else(|e| panic!("{cmd}: no response while stdin is open: {e}"))
+            .unwrap();
+        assert!(raw.ends_with('\n'), "{cmd}: incomplete JSON line: {raw:?}");
+        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{cmd}: {e}: {raw:?}"))
+    }
+
+    fn exchange(&mut self, cmd: &str, line: u64, ok: bool) -> Value {
+        assert!(self.child.try_wait().unwrap().is_none(), "premature exit");
+        self.send(cmd);
+        let row = self.row(cmd);
+        assert_eq!(row["line"], line, "{cmd}: {row}");
+        assert_eq!(row["ok"], ok, "{cmd}: {row}");
+        row
+    }
+
+    fn wait(&mut self, code: i32) {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(code), "unexpected exit: {status}");
+                break;
+            }
+            assert!(start.elapsed() < LIVE_WAIT, "video-shell did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            matches!(
+                self.rows.recv_timeout(LIVE_WAIT),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            ),
+            "unexpected trailing stdout"
+        );
+    }
+}
+
+impl Drop for LiveCli {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[test]
+fn live_pipe_flushes_recovers_and_reuses_cache_until_quit() {
+    let dir = TempDir::new().unwrap();
+    let source = fixture(&dir);
+    let spill = dir.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let mut live = LiveCli::start(&[
+        "--keep-going",
+        "--size",
+        "96x64",
+        "--ram-mib",
+        "0",
+        "--temp-dir",
+        spill.to_str().unwrap(),
+        "-",
+    ]);
+    let first = live.exchange("stats", 1, true);
+    assert_eq!(first["clips"], serde_json::json!({}));
+    assert_eq!(first["backed_blocks"], 0);
+
+    let read = live.exchange(&format!("read base '{}' 0 20", source.display()), 2, true);
+    assert_eq!(read["clips"], serde_json::json!({"base":20}));
+    assert!(read["backed_blocks"].as_u64().unwrap() > 0);
+    assert!(std::fs::read_dir(&spill).unwrap().next().is_some());
+
+    let error = live.exchange(
+        &format!("read broken '{}' 59 63", source.display()),
+        3,
+        false,
+    );
+    assert_eq!(error["message"], "requested range exceeds source");
+    let after = live.exchange("stats", 4, true);
+    for key in ["clips", "undo", "redo", "resident_bytes", "backed_blocks"] {
+        assert_eq!(after[key], read[key], "failed command changed {key}");
+    }
+
+    let cut = live.exchange("cut short base 2 7", 5, true);
+    assert_eq!(cut["clips"], serde_json::json!({"base":20, "short":5}));
+    assert_eq!(cut["spill_writes"], after["spill_writes"]);
+    let undo = live.exchange("undo", 6, true);
+    assert_eq!(undo["clips"], read["clips"]);
+    assert_eq!(undo["redo"], 1);
+    let redo = live.exchange("redo", 7, true);
+    assert_eq!(redo["clips"], cut["clips"]);
+    assert_eq!(redo["spill_writes"], cut["spill_writes"]);
+    assert_eq!(redo["redo"], 0);
+
+    // quit, not EOF, terminates even though this parent still holds ChildStdin.
+    live.send("quit");
+    live.wait(1);
+    assert!(live.input.is_some());
+    assert!(std::fs::read_dir(&spill).unwrap().next().is_none());
+    assert!(source.is_file());
+}
+
+#[test]
+fn default_pipe_still_fails_fast_and_named_batch_keeps_exit_semantics() {
+    let mut live = LiveCli::start(&[]);
+    live.exchange("stats", 1, true);
+    let error = live.exchange("unknown", 2, false);
+    assert_eq!(error["error"], "ValueError");
+    // Nothing closes stdin or supplies a second command before it exits.
+    live.wait(1);
+    assert!(live.input.is_some());
+
+    let dir = TempDir::new().unwrap();
+    let script = dir.path().join("batch.vsh");
+    std::fs::write(&script, "stats\nunknown\nstats\n").unwrap();
+    for (keep_going, len) in [(false, 2), (true, 3)] {
+        let mut cmd = Command::new(BIN);
+        if keep_going {
+            cmd.arg("--keep-going");
+        }
+        let out = cmd.arg(&script).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let rows = reports(&out);
+        assert_eq!(rows.len(), len);
+        assert_eq!(rows[1]["ok"], false);
+        if keep_going {
+            assert_eq!(rows[2]["ok"], true);
+            assert_eq!(rows[2]["line"], 3);
+        }
+    }
+}

@@ -10,3 +10,5 @@ examples/intro/out/
 examples/intro/voice/
 examples/intro/board*.jpg
 examples/intro/test.png
+
+/target/

@@ -12,16 +12,24 @@ A memory-first video editor for agents. Read a range, transform RGB frames with 
 
 ## 五秒钟的例子
 
-需要 Linux 或 macOS、Python 3.10+、带 libx264 和 AAC 的 FFmpeg 与 ffprobe。核心只依赖 Python 标准库。以下命令从仓库根目录运行，输出文件须不存在。
+Rust 版需要 Linux 或 macOS，及自带 libx264 和 AAC 编码器的 FFmpeg 和 ffprobe。编译需要 Rust 1.91 或更新版本。运行 Rust 核心不需要 Python；这里的示例滤镜用 Python 3 编写。
+
+```sh
+cargo install video-shell --locked
+# 或在源码目录构建并安装
+cargo install --path . --locked
+```
+
+以下命令从仓库根目录运行，输出文件须不存在。
 
 ```sh
 mkdir -p examples/out
 ffmpeg -n -v error -f lavfi -i testsrc2=size=640x360:rate=30:duration=3 \
   -f lavfi -i sine=frequency=440:duration=3 -c:v ffv1 -c:a pcm_s16le examples/out/source.mkv
-python3 -m video_shell --size 640x360 --fps 30 --ram-mib 64 examples/demo.vsh
+video-shell --size 640x360 --fps 30 --ram-mib 64 examples/demo.vsh
 ```
 
-打开 `examples/out/result.mp4`。先看三秒原片，随后第 1 至 3 秒再次出现，颜色反转，声音跟随剪切。脚本还导出第 100 帧，起始帧编号为 0。要安装独立命令可在虚拟环境执行 `python3 -m pip install .`。
+打开 `examples/out/result.mp4`。先看三秒原片，随后第 1 至 3 秒再次出现，颜色反转，声音跟随剪切。脚本还导出第 100 帧，起始帧编号为 0。
 
 ## 给智能体的接口
 
@@ -52,13 +60,15 @@ VSH
 | `stats` | 片段帧数、内存和临时存储计数 |
 | `write A NEW.mp4` | H.264 / yuv420p，若有声音则编码 AAC。默认 `--crf 17` |
 
-所有区间均为左闭右开，按会话帧率计数。30 fps 下 `30 90` 对应 [1, 3) 秒，共 60 帧。默认 1280×720、30 fps，尺寸须为正偶数。会话支持能整除 48000 的 1–240 整数帧率，例如 24、25、30、50、60。输入按时间戳转换为固定帧率，指定起始帧时从对应秒数寻址。可变帧率或分数帧率源的原始帧号可能不同。输入取第一条视频、第一条音频流，内部采用 8 位 RGB 与 48 kHz 双声道 16 位 PCM。暂不保留 HDR、字幕流或多音轨。
+所有区间均为左闭右开，按会话帧率计数。30 fps 下 `30 90` 对应 [1, 3) 秒，共 60 帧。默认 1280×720、30 fps，尺寸须为正偶数，Rust 版单张未压缩 RGB 工作帧上限为 256 MiB。会话支持能整除 48000 的 1–240 整数帧率，例如 24、25、30、50、60。输入按时间戳转换为固定帧率，指定起始帧时从对应秒数寻址。可变帧率或分数帧率源的原始帧号可能不同。输入取第一条视频、第一条音频流，内部采用 8 位 RGB 与 48 kHz 双声道 16 位 PCM。暂不保留 HDR、字幕流或多音轨。
 
 ### 外部程序
 
 `pipe` 直接启动指定的可执行程序，参数按 shlex 拆分，无 shell 展开。只运行可信的本地脚本，程序继承当前用户权限。环境变量有 `VSH_WIDTH`、`VSH_HEIGHT`、`VSH_FPS`、`VSH_FRAMES`、`VSH_FORMAT=rgb24`。stdin 和 stdout 都是紧密排列、从上到下的 RGB，每帧宽 × 高 × 3 字节。须输出相同帧数，日志写 stderr。超时（默认 120 秒）、非零退出、帧数不符或残帧都放弃本次编辑。详见 [流式取反](examples/invert.py)。
 
-### Python
+### 保留的 Python API
+
+原版 Python 模块仍可用（Python 3.10+）；它不是 Rust CLI 的运行依赖。可在虚拟环境执行 `python3 -m pip install .`，或者在源码目录使用 `python3 -m video_shell` 明确调用旧 CLI。
 
 ```python
 from video_shell import Session
@@ -82,6 +92,9 @@ with Session(size=(640, 360), fps=30, ram_mib=64) as editor:
 ## 测试
 
 ```sh
+cargo test --locked
+cargo fmt --check
+# 原有 Python 模块测试
 python3 -m unittest discover -s tests -v
 ```
 

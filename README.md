@@ -66,6 +66,27 @@ VSH
 
 `pipe` 直接启动指定的可执行程序，参数按 shlex 拆分，无 shell 展开。只运行可信的本地脚本，程序继承当前用户权限。环境变量有 `VSH_WIDTH`、`VSH_HEIGHT`、`VSH_FPS`、`VSH_FRAMES`、`VSH_FORMAT=rgb24`。stdin 和 stdout 都是紧密排列、从上到下的 RGB，每帧宽 × 高 × 3 字节。须输出相同帧数，日志写 stderr。超时（默认 120 秒）、非零退出、帧数不符或残帧都放弃本次编辑。详见 [流式取反](examples/invert.py)。
 
+### MCP（本地 stdio）
+
+在 MCP 客户端的配置中加入下列服务器（把示例目录换成已有的专用项目目录）：
+
+```json
+{
+  "mcpServers": {
+    "video-shell": {
+      "command": "video-shell",
+      "args": ["--mcp", "--root", "/absolute/path/to/project", "--size", "1280x720", "--fps", "30"]
+    }
+  }
+}
+```
+
+生产和测试也可以继续用原来的 `video-shell edit.vsh` 跑脚本，或直接启动 `video-shell` 逐行交互。三种入口共用 Rust 剪辑引擎，**不是**同一个会话；MCP 中的片段和撤销历史保留到该进程退出，重新连接后不会恢复。用 `tools/list` 获取工具参数。
+
+MCP 示例：先调用 `video_read`（`{"name":"src","file":"source.mp4"}`），再调用 `video_cut`（`{"dest":"clip","source":"src","start":30,"stop":90}`），最后调用 `video_write`（`{"name":"clip","file":"result.mp4"}`）。也可以用 `video_frame` 输出预览，再调整后导出。
+
+MCP 文件参数使用相对 `--root` 的路径，不覆盖已有输出。使用专用目录而不是主目录；路径检查不是操作系统沙箱，处理不可信媒体时仍建议隔离运行。MCP 不暴露 `pipe` 或任意命令执行，可信滤镜仍可从本地 CLI 调用。
+
 ### 保留的 Python API
 
 原版 Python 模块仍可用（Python 3.10+）；它不是 Rust CLI 的运行依赖。可在虚拟环境执行 `python3 -m pip install .`，或者在源码目录使用 `python3 -m video_shell` 明确调用旧 CLI。

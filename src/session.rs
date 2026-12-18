@@ -35,6 +35,7 @@ pub struct Session {
     past: VecDeque<State>,
     future: VecDeque<State>,
     history: usize,
+    restricted_media: bool,
 }
 impl Session {
     pub fn new(
@@ -84,7 +85,11 @@ impl Session {
             past: VecDeque::new(),
             future: VecDeque::new(),
             history,
+            restricted_media: false,
         })
+    }
+    pub fn restrict_media(&mut self) {
+        self.restricted_media = true;
     }
     fn collect(&self) -> Result<()> {
         let mut seen = HashSet::new();
@@ -209,7 +214,7 @@ impl Session {
                 } else {
                     (0, None)
                 };
-                let source = media::probe(Path::new(&args[0]))?;
+                let source = media::probe(Path::new(&args[0]), self.restricted_media)?;
                 if !source.video {
                     return Err(Error::value("no video stream"));
                 }
@@ -250,7 +255,7 @@ impl Session {
                 match op {
                     "pipe" => media::filtered(&self.cache, clip, fmt, args, self.timeout)?.into(),
                     "audio" => {
-                        let source = media::probe(Path::new(&args[0]))?;
+                        let source = media::probe(Path::new(&args[0]), self.restricted_media)?;
                         if !source.audio {
                             return Err(Error::value("no audio stream"));
                         }
@@ -270,7 +275,7 @@ impl Session {
                         if op == "frame" {
                             return media::snapshot(&self.cache, clip[i].0, fmt, path);
                         }
-                        let source = media::probe(path)?;
+                        let source = media::probe(path, self.restricted_media)?;
                         if !source.video {
                             return Err(Error::value("no image stream"));
                         }

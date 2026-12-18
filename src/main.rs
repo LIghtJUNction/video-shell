@@ -3,6 +3,7 @@ compile_error!("video-shell currently requires Linux or macOS for inherited medi
 
 mod cache;
 mod error;
+mod mcp;
 mod media;
 mod session;
 
@@ -19,6 +20,12 @@ use std::process::ExitCode;
     about = "Memory-first video editor. One JSON result per command."
 )]
 struct Options {
+    /// Run the Model Context Protocol server on stdin/stdout.
+    #[arg(long, requires = "root", conflicts_with_all = ["script", "keep_going"])]
+    mcp: bool,
+    /// Limit MCP media paths to this existing local directory.
+    #[arg(long, requires = "mcp")]
+    root: Option<PathBuf>,
     /// Batch file; omit to read stdin.
     script: Option<PathBuf>,
     #[arg(long, default_value = "1280x720", value_name = "WIDTHxHEIGHT")]
@@ -53,6 +60,13 @@ fn run() -> io::Result<ExitCode> {
         opt.crf,
     )
     .unwrap_or_else(|e| clap::Error::raw(ErrorKind::ValueValidation, e.to_string()).exit());
+    if let Some(root) = opt.root {
+        editor.restrict_media();
+        let root = mcp::Root::new(&root)
+            .unwrap_or_else(|e| clap::Error::raw(ErrorKind::ValueValidation, e.to_string()).exit());
+        mcp::serve(&mut editor, root, io::stdin().lock(), io::stdout().lock())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let interactive =
         opt.script.as_ref().is_none_or(|p| p.as_os_str() == "-") && io::stdin().is_terminal();
     let mut source: Box<dyn BufRead> = match opt.script {

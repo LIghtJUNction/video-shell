@@ -69,15 +69,30 @@ fn checked(name: &str, status: ExitStatus) -> Result<()> {
 
 pub struct Source {
     path: PathBuf,
+    confined: bool,
     pub video: bool,
     pub audio: bool,
 }
-pub fn probe(path: &Path) -> Result<Source> {
+fn restrict_input(cmd: &mut Command, confined: bool) {
+    if confined {
+        // Keep MCP inputs on conventional self-contained local media. Avoid
+        // concat, playlists, image sequences, and FFmpeg network protocols.
+        cmd.args([
+            "-protocol_whitelist", "file",
+            "-format_whitelist",
+            "aac,aiff,avi,flac,gif,gif_pipe,jpeg_pipe,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,png_pipe,wav,webp_pipe",
+        ]);
+    }
+}
+
+pub fn probe(path: &Path, confined: bool) -> Result<Source> {
     let path = fs::canonicalize(path)?;
     if !path.is_file() {
         return Err(Error::value("expected a local file"));
     }
-    let report = Command::new("ffprobe")
+    let mut cmd = Command::new("ffprobe");
+    restrict_input(&mut cmd, confined);
+    let report = cmd
         .args([
             "-v",
             "error",
@@ -102,6 +117,7 @@ pub fn probe(path: &Path) -> Result<Source> {
     };
     Ok(Source {
         path,
+        confined,
         video: has("video"),
         audio: has("audio"),
     })
@@ -109,6 +125,7 @@ pub fn probe(path: &Path) -> Result<Source> {
 
 fn input(source: &Source, fmt: Format, start: usize) -> Command {
     let mut cmd = ffmpeg();
+    restrict_input(&mut cmd, source.confined);
     cmd.arg("-ss")
         .arg(format!("{:.12}", start as f64 / fmt.fps as f64))
         .arg("-i")

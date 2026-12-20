@@ -1,6 +1,6 @@
 [package]
 name = "video-shell"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.91"
 description = "A memory-first video editing shell with RGB pipes and JSON output"

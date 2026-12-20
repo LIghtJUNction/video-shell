@@ -142,7 +142,8 @@ fn mcp_lifecycle_edit_and_video_export() {
     mcp.initialize("2025-11-25", "2025-11-25");
     let list = mcp.call("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
+    assert!(tools.iter().any(|t| t["name"] == "video_clear_history"));
     assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
     assert!(tools.iter().all(|t| t["name"] != "video_pipe"));
     assert_eq!(mcp.tool("video_pipe", json!({}))["error"]["code"], -32602);
@@ -152,6 +153,11 @@ fn mcp_lifecycle_edit_and_video_export() {
         json!({"name":"a","file":"source file.mkv","start":2,"stop":17}),
     );
     assert_eq!(read["clips"]["a"], 15);
+    let cleared = mcp.edit("video_clear_history", json!({}));
+    assert_eq!(cleared["undo"], 0);
+    assert_eq!(cleared["redo"], 0);
+    assert_eq!(cleared["clips"], read["clips"]);
+
     assert_eq!(
         mcp.edit(
             "video_cut",

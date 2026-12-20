@@ -154,6 +154,13 @@ const TOOLS: &[Tool] = &[
         optional: &[],
     },
     Tool {
+        name: "video_clear_history",
+        command: "clear-history",
+        description: "Discard undo and redo history and reclaim unreferenced cache blocks; preserve current clips and all source/export files.",
+        fields: &[],
+        optional: &[],
+    },
+    Tool {
         name: "video_stats",
         command: "stats",
         description: "Return clip lengths, format, history, and cache usage.",

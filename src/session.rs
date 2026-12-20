@@ -19,6 +19,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("drop", "NAME"),
     ("undo", ""),
     ("redo", ""),
+    ("clear-history", ""),
     ("stats", ""),
     ("help", ""),
 ];
@@ -35,6 +36,8 @@ pub struct Session {
     past: VecDeque<State>,
     future: VecDeque<State>,
     history: usize,
+    history_limit: usize,
+    history_bytes: usize,
     restricted_media: bool,
 }
 impl Session {
@@ -42,7 +45,7 @@ impl Session {
         size: &str,
         fps: u32,
         ram_mib: usize,
-        history: usize,
+        history: (usize, usize),
         temp_dir: Option<PathBuf>,
         seconds: f64,
         crf: u32,
@@ -71,6 +74,10 @@ impl Session {
         let limit = ram_mib
             .checked_mul(1024 * 1024)
             .ok_or_else(|| Error::value("cache limit is too large"))?;
+        let history_limit = history
+            .1
+            .checked_mul(1024 * 1024)
+            .ok_or_else(|| Error::value("history budget is too large"))?;
         Ok(Self {
             format: Format {
                 width,
@@ -84,22 +91,19 @@ impl Session {
             clips: State::new(),
             past: VecDeque::new(),
             future: VecDeque::new(),
-            history,
+            history: if history_limit == 0 { 0 } else { history.0 },
+            history_limit,
+            history_bytes: 0,
             restricted_media: false,
         })
     }
     pub fn restrict_media(&mut self) {
         self.restricted_media = true;
     }
-    fn collect(&self) -> Result<()> {
+    fn keys<'a>(states: impl Iterator<Item = &'a State>) -> HashSet<Key> {
         let mut seen = HashSet::new();
         let mut live = HashSet::<Key>::new();
-        for state in self
-            .past
-            .iter()
-            .chain(std::iter::once(&self.clips))
-            .chain(&self.future)
-        {
+        for state in states {
             for clip in state.values() {
                 if seen.insert(Arc::as_ptr(clip).cast::<Frame>()) {
                     for (picture, audio) in clip.iter() {
@@ -109,7 +113,24 @@ impl Session {
                 }
             }
         }
-        self.cache.collect(&live)
+        live
+    }
+    fn collect(&mut self) -> Result<()> {
+        let current = Self::keys(std::iter::once(&self.clips));
+        loop {
+            let mut history = Self::keys(self.past.iter().chain(&self.future));
+            history.retain(|key| !current.contains(key));
+            let bytes = self.cache.bytes_for(&history)?;
+            if bytes <= self.history_limit {
+                self.history_bytes = bytes;
+                history.extend(current);
+                return self.cache.collect(&history);
+            }
+            // Discard the furthest undo/redo states; preserve the current clips.
+            if self.past.pop_front().is_none() {
+                self.future.pop_front();
+            }
+        }
     }
     pub fn stats(&self) -> Result<Value> {
         let mut value = self.cache.stats()?;
@@ -119,6 +140,8 @@ impl Session {
         value["clips"] = json!(sizes);
         value["undo"] = json!(self.past.len());
         value["redo"] = json!(self.future.len());
+        value["history_bytes"] = json!(self.history_bytes);
+        value["history_limit_bytes"] = json!(self.history_limit);
         Ok(value)
     }
     fn get(&self, name: &str) -> Result<&Clip> {
@@ -190,6 +213,11 @@ impl Session {
                 } else {
                     Err(Error::value(format!("nothing to {op}")))
                 }
+            }
+            "clear-history" => {
+                self.past.clear();
+                self.future.clear();
+                Ok(())
             }
             "stats" => Ok(()),
             _ => self.execute(op, &args[0], &args[1..]),
@@ -352,4 +380,42 @@ pub fn parse_words(line: &str) -> Result<Vec<String>> {
         words.push(word);
     }
     Ok(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_budget_counts_only_unique_noncurrent_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new("4x4", 30, 0, (12, 1), Some(dir.path().into()), 10.0, 17).unwrap();
+        // Deterministic incompressible synthetic payload larger than the history budget.
+        let mut seed = 1u32;
+        let data: Vec<u8> = (0..2 * 1024 * 1024)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            })
+            .collect();
+        let big = s.cache.add(&data).unwrap();
+        s.commit("a", Some(vec![(big, None)].into())).unwrap();
+        s.collect().unwrap();
+        assert_eq!(s.history_bytes, 0);
+        assert!(s.cache.stats().unwrap()["backed_bytes"].as_u64().unwrap() > 1024 * 1024);
+        s.commit("b", Some(s.get("a").unwrap().clone())).unwrap();
+        s.collect().unwrap();
+        assert_eq!(s.past.len(), 2); // shared payload shouldn't consume history budget
+        assert_eq!(s.history_bytes, 0);
+        s.commit("b", None).unwrap();
+        s.commit("a", None).unwrap();
+        s.collect().unwrap();
+        assert_eq!(s.history_bytes, 0);
+        assert_eq!(s.cache.stats().unwrap()["backed_bytes"], 0);
+        assert!(s.clips.is_empty());
+        assert!(s.past.is_empty());
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+    }
 }

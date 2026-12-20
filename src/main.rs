@@ -6,6 +6,7 @@ mod error;
 mod mcp;
 mod media;
 mod session;
+mod workspace;
 
 use clap::{Parser, error::ErrorKind};
 use serde_json::json;
@@ -36,8 +37,12 @@ struct Options {
     ram_mib: usize,
     #[arg(long)]
     temp_dir: Option<PathBuf>,
+    /// Maximum number of undo/redo steps.
     #[arg(long, default_value_t = 12)]
     history: usize,
+    /// Maximum additional compressed history payload, in MiB (0 disables history).
+    #[arg(long, default_value_t = 1024)]
+    history_mib: usize,
     /// Seconds per external filter.
     #[arg(long, default_value_t = 120.0)]
     timeout: f64,
@@ -54,7 +59,7 @@ fn run() -> io::Result<ExitCode> {
         &opt.size,
         opt.fps,
         opt.ram_mib,
-        opt.history,
+        (opt.history, opt.history_mib),
         opt.temp_dir,
         opt.timeout,
         opt.crf,

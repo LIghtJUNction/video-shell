@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::workspace::{self, CACHE_PREFIX, Workspace};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -6,7 +7,6 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tempfile::TempDir;
 
 pub type Key = u64;
 type Payload = Arc<[u8]>;
@@ -16,11 +16,11 @@ pub struct Store {
 }
 struct Cache {
     limit: usize,
-    directory: Option<PathBuf>,
-    workspace: Option<TempDir>,
+    directory: PathBuf,
+    workspace: Option<Workspace>,
     hot: HashMap<Key, (Payload, u64)>,
     lru: BTreeSet<(u64, Key)>,
-    cold: HashSet<Key>,
+    cold: HashMap<Key, usize>,
     used: usize,
     peak: usize,
     spills: u64,
@@ -29,6 +29,8 @@ struct Cache {
 }
 impl Store {
     pub fn new(limit: usize, directory: Option<PathBuf>) -> Self {
+        let directory = directory.unwrap_or_else(std::env::temp_dir);
+        workspace::sweep(&directory, CACHE_PREFIX);
         Self {
             inner: Mutex::new(Cache {
                 limit,
@@ -36,7 +38,7 @@ impl Store {
                 workspace: None,
                 hot: HashMap::new(),
                 lru: BTreeSet::new(),
-                cold: HashSet::new(),
+                cold: HashMap::new(),
                 used: 0,
                 peak: 0,
                 spills: 0,
@@ -104,13 +106,18 @@ impl Store {
                 c.used -= payload.len();
             }
         }
-        let dead: Vec<Key> = c.cold.difference(live).copied().collect();
+        let dead: Vec<Key> = c
+            .cold
+            .keys()
+            .filter(|key| !live.contains(key))
+            .copied()
+            .collect();
         for key in dead {
             let dir = c
                 .workspace
                 .as_ref()
-                .map(TempDir::path)
-                .unwrap_or(Path::new("."));
+                .map(Workspace::path)
+                .ok_or_else(|| Error::new("RuntimeError", "cache workspace is missing"))?;
             match fs::remove_file(dir.join(key.to_string())) {
                 Ok(()) => (),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
@@ -118,13 +125,29 @@ impl Store {
             }
             c.cold.remove(&key);
         }
+        if c.cold.is_empty() {
+            c.workspace.take();
+        }
         Ok(())
+    }
+    pub fn bytes_for(&self, keys: &HashSet<Key>) -> Result<usize> {
+        let c = self.lock()?;
+        Ok(keys.iter().fold(0usize, |total, key| {
+            let size = c
+                .cold
+                .get(key)
+                .copied()
+                .or_else(|| c.hot.get(key).map(|(payload, _)| payload.len()))
+                .unwrap_or(0);
+            total.saturating_add(size)
+        }))
     }
     pub fn stats(&self) -> Result<Value> {
         let c = self.lock()?;
         Ok(json!({
             "limit_bytes": c.limit, "resident_bytes": c.used, "peak_bytes": c.peak,
             "resident_blocks": c.hot.len(), "backed_blocks": c.cold.len(), "spill_writes": c.spills,
+            "backed_bytes": c.cold.values().fold(0usize, |total, size| total.saturating_add(*size)),
         }))
     }
 }
@@ -138,7 +161,7 @@ impl Cache {
                 let data = &self.hot[&old].0;
                 Self::spill(
                     &mut self.workspace,
-                    self.directory.as_deref(),
+                    &self.directory,
                     &mut self.cold,
                     &mut self.spills,
                     old,
@@ -151,7 +174,7 @@ impl Cache {
         if payload.len() > self.limit {
             Self::spill(
                 &mut self.workspace,
-                self.directory.as_deref(),
+                &self.directory,
                 &mut self.cold,
                 &mut self.spills,
                 key,
@@ -167,23 +190,18 @@ impl Cache {
         }
     }
     fn spill(
-        workspace: &mut Option<TempDir>,
-        directory: Option<&Path>,
-        cold: &mut HashSet<Key>,
+        workspace: &mut Option<Workspace>,
+        directory: &Path,
+        cold: &mut HashMap<Key, usize>,
         spills: &mut u64,
         key: Key,
         payload: &[u8],
     ) -> Result<()> {
-        if cold.contains(&key) {
+        if cold.contains_key(&key) {
             return Ok(());
         }
         if workspace.is_none() {
-            let mut builder = tempfile::Builder::new();
-            builder.prefix("video-shell-");
-            *workspace = Some(match directory {
-                Some(dir) => builder.tempdir_in(dir)?,
-                None => builder.tempdir()?,
-            });
+            *workspace = Some(Workspace::new(directory, CACHE_PREFIX)?);
         }
         let path = workspace
             .as_ref()
@@ -194,7 +212,7 @@ impl Cache {
             let _ = fs::remove_file(path);
             return Err(err.into());
         }
-        cold.insert(key);
+        cold.insert(key, payload.len());
         *spills += 1;
         Ok(())
     }

@@ -1,5 +1,6 @@
 use crate::cache::{Key, Store};
 use crate::error::{Error, Result};
+use crate::workspace::{self, EXPORT_PREFIX, Workspace};
 use serde_json::Value;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -331,9 +332,11 @@ fn new_file(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(".video-shell-");
-    let output = builder.tempfile_in(dir)?;
+    workspace::sweep(dir, EXPORT_PREFIX);
+    let workspace = Workspace::new(dir, EXPORT_PREFIX)?;
+    let output = tempfile::Builder::new()
+        .prefix("output-")
+        .tempfile_in(workspace.path())?;
     render(&output)?;
     // Atomic creation without clobbering an output that appeared while encoding.
     output

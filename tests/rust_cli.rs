@@ -429,3 +429,59 @@ fn default_pipe_still_fails_fast_and_named_batch_keeps_exit_semantics() {
         }
     }
 }
+
+#[test]
+fn killed_session_is_reclaimed_without_touching_live_sessions_or_media() {
+    let dir = TempDir::new().unwrap();
+    let source = fixture(&dir);
+    let spill = dir.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let flags = [
+        "--keep-going",
+        "--size",
+        "96x64",
+        "--ram-mib",
+        "0",
+        "--temp-dir",
+        spill.to_str().unwrap(),
+    ];
+    let read = format!("read a '{}' 0 10", source.display());
+    let mut dead = LiveCli::start(&flags);
+    dead.exchange(&read, 1, true);
+    let orphan = std::fs::read_dir(&spill)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut live = LiveCli::start(&flags);
+    live.exchange(&read, 1, true);
+    assert!(orphan.exists(), "another live session was swept");
+    dead.child.kill().unwrap();
+    dead.child.wait().unwrap();
+    assert!(
+        orphan.exists(),
+        "SIGKILL should leave a workspace for this test"
+    );
+    let sentinel = spill.join("video-shell-user-data");
+    std::fs::create_dir(&sentinel).unwrap();
+    std::fs::write(sentinel.join("keep"), b"user data").unwrap();
+    let fresh = cli("stats\n", &flags);
+    assert!(fresh.status.success());
+    assert!(!orphan.exists());
+    assert!(sentinel.join("keep").exists());
+    let stats = live.exchange("drop a", 2, true);
+    assert!(stats["history_bytes"].as_u64().unwrap() > 0);
+    assert!(stats["backed_bytes"].as_u64().unwrap() > 0);
+    let clear = live.exchange("clear-history", 3, true);
+    assert_eq!(clear["undo"], 0);
+    assert_eq!(clear["redo"], 0);
+    assert_eq!(clear["history_bytes"], 0);
+    assert_eq!(clear["backed_bytes"], 0);
+    assert_eq!(std::fs::read_dir(&spill).unwrap().count(), 1);
+    live.exchange("undo", 4, false);
+    live.send("quit");
+    live.wait(1);
+    assert!(source.is_file());
+    assert!(sentinel.is_dir());
+}

@@ -15,7 +15,7 @@ A memory-first video editor for agents. Read a range, transform RGB frames with 
 Rust 版需要 Linux 或 macOS，及自带 libx264 和 AAC 编码器的 FFmpeg 和 ffprobe。编译需要 Rust 1.91 或更新版本。运行 Rust 核心不需要 Python；这里的示例滤镜用 Python 3 编写。
 
 ```sh
-cargo install --git https://github.com/LIghtJUNction/video-shell --tag v0.2.0 --locked
+cargo install --git https://github.com/LIghtJUNction/video-shell --tag v0.2.1 --locked
 # 或在源码目录构建并安装
 cargo install --path . --locked
 ```
@@ -57,6 +57,7 @@ VSH
 | `audio A FILE` | 替换整段音轨，多余截断，不足补静音 |
 | `drop A` | 移除命名片段 |
 | `undo` / `redo` | 回退或恢复一次修改，默认保留 12 步，`--history 0` 关闭 |
+| `clear-history` | 清空撤销/重做历史、释放不再引用的缓存；保留当前片段和所有源文件/导出文件 |
 | `stats` | 片段帧数、内存和临时存储计数 |
 | `write A NEW.mp4` | H.264 / yuv420p，若有声音则编码 AAC。默认 `--crf 17` |
 
@@ -106,11 +107,15 @@ with Session(size=(640, 360), fps=30, ram_mib=64) as editor:
 
 ### 内存预算
 
-每帧的画面和音频各自按 zlib 无损压缩。剪辑表和历史版本共享不可变块。修改只提交完整的新版本。默认压缩块预算 256 MiB，可用 `--ram-mib` 改动。超过预算时，按最近最少使用顺序移出旧块，单块过大则直接写入临时目录。再次访问可调回内存并复用已有磁盘副本。最后一个历史引用消失时清理块，正常关闭会话时清理整个临时目录。用 `--temp-dir` 选择存储位置，临时目录也可能位于 tmpfs。
+每帧的画面和音频各自按 zlib 无损压缩。剪辑表和历史版本共享不可变块。修改只提交完整的新版本。默认压缩块预算 256 MiB，可用 `--ram-mib` 改动。超过预算时，按最近最少使用顺序移出旧块，单块过大则直接写入临时目录。再次访问可调回内存并复用已有磁盘副本。最后一个历史引用消失时清理块，空缓存与正常关闭会话会立即清理临时目录。用 `--temp-dir` 选择存储位置，临时目录也可能位于 tmpfs。
+
+默认保留最多 12 步撤销/重做，且仅由历史引用的额外压缩块最多占用 1024 MiB（`--history-mib` 可调整，设为 0 则禁用历史）。超限自动丢弃最远的历史；当前片段与历史共享的块仅计一次，不会为了满足历史预算丢弃当前片段。用 CLI 的 `clear-history` 或 MCP 的 `video_clear_history` 随时清空历史。当前素材本身可能超过该预算，请按片段剪辑。
+
+新版本使用有独占租约的专用临时工作区：下一次启动会回收同一临时目录下已退出或被强杀的会话；下次向同一输出目录导出时回收之前的中断导出工作区。活跃会话、未知文件、旧版不带租约的目录、源素材和正式输出不会被自动删除。
 
 - `resident_bytes` 和 `peak_bytes` 统计驻留压缩数据。解码器、外部程序、管道缓冲、索引和工作帧另占内存。
-- `spill_writes` 累计记录本会话写出的缓存块数，`backed_blocks` 是仍有临时副本的块数。源文件读取、用户指定的输出、操作系统交换和外部程序自身的 I/O 不在统计内。
-- 重复修改无需反复编码中间 MP4。最终的 H.264/AAC 导出有损。长片宜分段读入，避免一次解码整部影片。程序强制终止可能留下临时目录或不完整的输出。
+- `spill_writes` 累计记录本会话写出的缓存块数，`backed_blocks` 是仍有临时副本的块数，`backed_bytes` 是这些副本的压缩字节数；`history_bytes` / `history_limit_bytes` 是额外历史占用和预算。源文件读取、用户指定的输出、操作系统交换和外部程序自身的 I/O 不在统计内。
+- 重复修改无需反复编码中间 MP4。最终的 H.264/AAC 导出有损。长片宜分段读入，避免一次解码整部影片。异常退出后暂时残留的新版工作区会在相应目录下次使用时回收；不会覆盖已导出的文件。
 
 ## 测试
 

@@ -70,6 +70,9 @@ class Cache:
             self.used -= len(self.hot.pop(key))
         for key in self.cold.keys() - live:
             self.cold.pop(key).unlink(missing_ok=True)
+        if not self.cold and self.workspace is not None:
+            self.workspace.cleanup()
+            self.workspace = None
 
     def stats(self):
         return dict(limit_bytes=self.limit, resident_bytes=self.used, peak_bytes=self.peak,

@@ -1,0 +1,33 @@
+name: VideoShell tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install declared minimum Rust
+        run: rustup toolchain install 1.91.0 --profile minimal --component rustfmt --component clippy
+      - name: Check formatting and lint
+        run: |
+          cargo +1.91.0 fmt --check
+          cargo +1.91.0 clippy --locked --all-targets -- -D warnings
+      - name: Test Rust CLI, MCP sessions and temporary workspaces
+        run: cargo +1.91.0 test --locked
+      - name: Test retained Python API
+        run: python3 -m unittest discover -s tests -v

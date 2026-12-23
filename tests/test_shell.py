@@ -28,6 +28,23 @@ class CacheTest(unittest.TestCase):
             c.close()
             self.assertFalse(list(Path(tmp).iterdir()))
 
+    def test_empty_spill_workspace_reclaimed_during_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Cache(0, tmp)
+            self.addCleanup(c.close)
+            keep, discard = c.add(b"keep"), c.add(b"discard")
+            c.collect({keep})
+            self.assertEqual(c.get(keep), b"keep")
+            self.assertNotIn(discard, c.cold)
+            self.assertEqual(len(list(Path(tmp).iterdir())), 1)
+            c.collect(set())
+            self.assertFalse(list(Path(tmp).iterdir()))
+            key = c.add(b"next edit")
+            self.assertEqual(c.get(key), b"next edit")
+            self.assertEqual(len(list(Path(tmp).iterdir())), 1)
+            c.collect(set())
+            self.assertFalse(list(Path(tmp).iterdir()))
+
     def test_zero_budget(self):
         c = Cache(0)
         self.addCleanup(c.close)
